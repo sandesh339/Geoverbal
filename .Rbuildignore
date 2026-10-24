@@ -1,0 +1,10 @@
+^\.r-lib$
+^\.git$
+^demo/output$
+^\.check-staging$
+^\.geoverbal-runs$
+^geoverbal\.Rproj$
+^dev$
+^\.Rproj\.user$
+^\.Renviron$
+^\.geoverbal-backup-.*$

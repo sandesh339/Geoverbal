@@ -1,0 +1,9 @@
+Name: Geoverbal Chat Pane
+Description: Chat with project data in the RStudio Viewer pane
+Binding: geo_chat_window
+Interactive: true
+
+Name: Geoverbal Console Chat
+Description: Explore project data in the R console
+Binding: geo_chat
+Interactive: true

@@ -1,0 +1,22 @@
+Package: geoverbal
+Title: Natural Language Geospatial Analysis in R
+Version: 0.0.1
+Authors@R: person("Project", "Team", role = c("aut", "cre"),
+    email = "maintainer@example.com")
+Description: An inspectable geospatial assistant for R. It catalogs spatial
+    files and live R objects, asks a language model to propose an R workflow,
+    shows the selected sources and code for review, and runs approved code in
+    a separate R process. It supports general raster, vector, and tabular
+    workflows rather than routing requests through fixed keyword functions.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports:
+    callr,
+    jsonlite,
+    sf,
+    terra
+Suggests:
+    ellmer,
+    rstudioapi,
+    shiny
