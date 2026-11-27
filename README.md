@@ -11,43 +11,52 @@ to answer a request depends on the model, available R packages, and data. Check
 the proposed analysis and result, especially coordinate systems, units, and
 statistical choices.
 
-## Install locally
+## Install
 
-Use R 4.1 or newer. Open `geoverbal.Rproj` in RStudio, then run:
-
-```r
-install.packages(c("callr", "jsonlite", "sf", "terra", "ellmer", "rstudioapi", "shiny"))
-install.packages(".", repos = NULL, type = "source")
-```
-
-For this development workspace, dependencies and the package are installed in
-`.r-lib`. To use that local library in an RStudio session:
+Use R 4.1 or newer. Install the package and everything the chat pane needs
+straight from GitHub:
 
 ```r
-.libPaths(c(normalizePath(".r-lib"), .libPaths()))
-library(geoverbal)
+install.packages("remotes")
+remotes::install_github("sandesh339/Geoverbal")
 ```
 
-After editing package code, reinstall with
-`install.packages(".", repos = NULL, type = "source", lib = ".r-lib")`.
+On Windows and macOS, `sf` and `terra` install as ready-made binaries. On
+Linux, install the GDAL, GEOS, and PROJ system libraries first. Interactive
+maps also need a widget package such as `leaflet`.
 
-## Connect OpenAI
+### Develop locally
 
-Create a `.Renviron` file beside `geoverbal.Rproj` with a line like
-`OPENAI_API_KEY=your_key_here`, then restart R. This file is excluded from Git
-and package builds; do not commit or share it. The model receives your request and
-catalog metadata such as file names, columns, coordinate systems, and extents.
+Open `geoverbal.Rproj` in RStudio. After editing package code, reinstall with
+`install.packages(".", repos = NULL, type = "source")`. To keep the
+development copy apart from your main library, install into a project folder
+instead (`lib = ".r-lib"`) and put it first on the search path with
+`.libPaths(c(normalizePath(".r-lib"), .libPaths()))`.
+
+## Connect a model
+
+Each person uses their own API key. Create a `.Renviron` file in your project
+folder (or your home folder) with a line like `OPENAI_API_KEY=your_key_here`,
+then restart R. Never commit or share this file; in this repository it is
+excluded from Git and package builds. The model receives your request and
+catalog metadata such as file names, field names, coordinate systems, and extents.
 The package does not send full raster cells or vector features as part of the
 catalog.
 
 ```r
 library(geoverbal)
-agent <- geo_agent_openai()
+agent <- geo_agent_openai()            # or:
+agent <- geo_agent_llm("anthropic")    # needs ANTHROPIC_API_KEY
+agent <- geo_agent_llm("ollama", model = "llama3.2")   # a local model, no key
 ```
 
-`ellmer` chooses its current default OpenAI model unless you pass `model =`.
-You can supply a different model provider with `new_geo_agent(planner = ...)`;
-the planner function must return the documented JSON proposal.
+`geo_agent_llm()` works with any provider that has an `ellmer::chat_*()`
+function. `ellmer` chooses the provider's current default model unless you pass
+`model =`. To change what the chat pane uses by default, set
+`options(geoverbal.provider = "anthropic", geoverbal.model = "...")`, for
+example in `.Rprofile`. If a key is missing, expired, or rate-limited, the
+reply says so in plain words. For anything else, supply your own function with
+`new_geo_agent(planner = ...)`; it must return the documented JSON proposal.
 
 ## Ask, review, and run
 
@@ -86,10 +95,34 @@ of `file:sample_data/roads.shp`), Geoverbal resolves it to the catalog ID and
 updates literal `geo_data` references in the proposed code. If the name is
 unknown or matches several files, it asks you to choose rather than guessing.
 
-`run_geo()` writes the proposed code, a result file, a plot when one is drawn,
+`run_geo()` writes the proposed code, a result file, every plot the code draws,
 and a `manifest.json` with source provenance and attempts under
-`.geoverbal-runs`. It has a timeout and runs in a separate R process. That
-process uses your normal file permissions; it is not a security sandbox.
+`.geoverbal-runs`. The returned object also carries the code's warnings and
+messages, a text or table preview, and, for an htmlwidget result such as a
+leaflet map, a saved interactive page. A spatial result is plotted
+automatically when the code draws nothing itself.
+
+The code runs in a separate background R process that stays alive between
+runs, so packages such as terra load once instead of on every run. Each run
+still starts clean: objects, attached packages, options, and the working
+directory are reset afterwards. `run_geo(worker = "fresh")` starts a new
+process for one run, and `geo_stop_workers()` closes the background processes.
+The process uses your normal file permissions; it is not a security sandbox.
+A run that exceeds `timeout` seconds is stopped.
+
+To build on a result, pass the earlier run to the next request. Its saved
+result is offered to the model as the source `result:last`:
+
+```r
+first <- run_geo(plan, approved = TRUE)
+next_plan <- ask_geo("Now keep only the forest class", agent = agent, previous = first)
+```
+
+Old run folders are pruned before each run: the newest 30 are kept, up to
+500 MB in total. Change that with `options(geoverbal.keep_runs = ,
+geoverbal.max_run_mb = )`, use `Inf` to keep everything, or call
+`geo_clean_runs()` yourself.
+
 By default, the package does not revise and rerun failed code. A positive
 `retries` value explicitly allows automatic model revisions.
 
@@ -113,13 +146,16 @@ Earlier messages, the latest proposed code, and the latest run outcome are sent
 with each request, so follow-ups such as "explain that code" or "why did it fail"
 work. `ask_geo(history = )` accepts the same context directly.
 
-Session objects that are not tables or spatial data (vectors, matrices, lists,
-fitted models) are now cataloged as `obj:<name>` with kind `object`, up to 50.
+Session objects that are not tables or spatial data (longer vectors, matrices,
+lists, fitted models) are cataloged as `obj:<name>` with kind `object`, up to
+50. Single values and short vectors are treated as settings and skipped.
 
 ### Optional read-only inspection
 
 If you enable inspection, the model can ask the package to read a few rows and
-summary statistics from cataloged sources before it answers. The package runs
+summary statistics from cataloged sources before it answers. In the chat pane
+the same switch also lets the model see a short preview of the latest result,
+so it can describe an output with real numbers. The package runs
 fixed, read-only functions for this, not model-written code. **The rows and
 statistics it reads are sent to the model**, which goes beyond the
 metadata-only default, so it is off by default.
@@ -140,6 +176,17 @@ Type in the bottom composer and press Enter to send; Shift+Enter adds a new line
 The conversation shows source choices, text answers, proposed code, and results. The **Run
 reviewed code** button is available only after a plan is ready. For a text-only
 interface, run `geo_chat()` or choose **Geoverbal Console Chat** from Addins.
+
+Model calls and code runs happen in background R processes, so the pane stays
+responsive, and **Stop** beside the working indicator cancels either one.
+Answers are rendered as Markdown. Each code block has **Copy** and **Open in
+editor** buttons. Plots are drawn at high resolution; click one to enlarge it.
+An htmlwidget result is shown as a live, interactive map or chart. Warnings
+from the code appear above the result.
+
+The conversation is saved in `.geoverbal-runs/conversation.rds` and restored
+the next time the pane opens in the same project. **New chat** clears it. Set
+`options(geoverbal.save_chat = FALSE)` to turn saving off.
 
 The active RStudio project is the default catalog root; outside a project it
 uses the current working directory. You can override the root with
@@ -169,10 +216,12 @@ CSV, GeoJSON, and PNG outputs in `demo/output`.
   `SpatVector`, and data-frame objects are cataloged.
 - The scan is bounded to 200 candidate files and four folder levels by
   default. Generated output, package libraries, and hidden folders are skipped.
-- The graphical interface runs in RStudio's Viewer pane. Long planning and
-  execution steps currently block the pane until they finish. The Addin also
-  occupies the R console while it is open.
-- The OpenAI connection needs an API key and network access. There is no
-  offline language model bundled with this package.
+- The graphical interface runs in RStudio's Viewer pane. The Addin occupies
+  the R console while it is open, although the pane itself stays responsive.
+- Code that ignores an interrupt, for example inside compiled code, is stopped
+  by ending the background process, which then restarts and reloads packages.
+- A hosted model needs an API key and network access. There is no offline
+  language model bundled with this package; a local model through
+  `geo_agent_llm("ollama")` needs Ollama installed and running.
 - A model can generate invalid code or an analytically wrong answer. Review the
   code and output before relying on it.

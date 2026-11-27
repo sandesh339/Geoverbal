@@ -1,5 +1,15 @@
 library(geoverbal)
 
+# Runs happen on a background worker, so wait for the pane's job to finish.
+wait_idle <- function(state, session) {
+  for (i in seq_len(1200)) {
+    if (is.null(state$job)) return(invisible(TRUE))
+    Sys.sleep(0.1)
+    session$elapse(250)
+  }
+  stop("The background job did not finish.")
+}
+
 ui <- geoverbal:::geo_chat_ui()
 stopifnot(inherits(ui, "shiny.tag.list"))
 
@@ -23,6 +33,7 @@ shiny::testServer(geoverbal:::geo_chat_server(gui_agent), {
                                        request_id = 1))
   stopifnot(identical(state$plan$status, "ready"), is.null(state$run))
   session$setInputs(run = 1)
+  wait_idle(state, session)
   stopifnot(identical(state$run$status, "complete"),
             !is.null(state$run$result),
             file.exists(file.path(state$run$output_dir, "manifest.json")))
@@ -32,7 +43,7 @@ shiny::testServer(geoverbal:::geo_chat_server(gui_agent), {
   stopifnot(length(archives) == 1L,
             identical(archives[[1L]]$run$status, "complete"),
             identical(archives[[1L]]$plan$prompt, "Summarize measurements"),
-            !is.null(archives[[1L]]$run$result),
+            length(archives[[1L]]$run$result_class) > 0L,
             grepl("View earlier analysis and result",
                   htmltools::renderTags(geoverbal:::geo_archived_plan_ui(
                     archives[[1L]]))$html, fixed = TRUE))
@@ -136,6 +147,7 @@ shiny::testServer(geoverbal:::geo_chat_server(repair_agent), {
   session$setInputs(chat_submit = list(text = "Count measurements",
                                        request_id = 1))
   session$setInputs(run = 1)
+  wait_idle(state, session)
   stopifnot(identical(state$run$status, "error"),
             grepl("line 1", state$run$error, fixed = TRUE))
   session$setInputs(chat_submit = list(text = "there is run error",
@@ -175,4 +187,60 @@ shiny::testServer(geoverbal:::geo_chat_server(code_agent), {
             grepl("1 + 1", state$plan$code, fixed = TRUE))
 })
 
+# A result that holds a raster inside a list is drawn from its saved view,
+# so archiving it cannot break the conversation.
+raster_envir <- new.env(parent = emptyenv())
+raster_envir$r <- terra::rast(nrows = 2, ncols = 2, xmin = 0, xmax = 2,
+                              ymin = 0, ymax = 2, crs = "EPSG:3857")
+terra::values(raster_envir$r) <- 1:4
+list_agent <- new_geo_agent(function(request) jsonlite::toJSON(list(
+  status = "ready", source_ids = "obj:r", summary = "list with a raster",
+  assumptions = character(),
+  code = "plot(1:3)\nresult <- list(raster = geo_data[['obj:r']], cells = 4)"
+), auto_unbox = TRUE), root = tempfile("geo-gui-list-"), envir = raster_envir)
+dir.create(list_agent$root)
+shiny::testServer(geoverbal:::geo_chat_server(list_agent), {
+  session$setInputs(chat_submit = list(text = "list raster", request_id = 1))
+  session$setInputs(run = 1)
+  wait_idle(state, session)
+  stopifnot(identical(state$view$status, "complete"),
+            any(grepl("SpatRaster", state$view$text, fixed = TRUE)),
+            length(state$view$plots) == 1L)
+  session$setInputs(chat_submit = list(text = "and again", request_id = 2))
+  archives <- Filter(function(x) identical(x$role, "archive"), state$messages)
+  html <- htmltools::renderTags(geoverbal:::geo_archived_plan_ui(archives[[1L]]))$html
+  stopifnot(grepl("View earlier analysis and result", html, fixed = TRUE),
+            grepl("plot-001.png", html, fixed = TRUE),
+            grepl("SpatRaster", html, fixed = TRUE))
+})
+
+# Stopping a long run from the pane.
+stop_agent <- new_geo_agent(function(request) jsonlite::toJSON(list(
+  status = "ready", source_ids = character(), summary = "Sleep",
+  assumptions = character(), code = "Sys.sleep(60)\nresult <- 1"
+), auto_unbox = TRUE), root = repair_root, envir = new.env(parent = emptyenv()))
+shiny::testServer(geoverbal:::geo_chat_server(stop_agent), {
+  session$setInputs(chat_submit = list(text = "Take a long time", request_id = 1))
+  session$setInputs(run = 1)
+  Sys.sleep(1.5)
+  session$elapse(250)
+  stopifnot(!is.null(state$job))
+  session$setInputs(stop = 1)
+  wait_idle(state, session)
+  stopifnot(identical(state$run$status, "error"), isTRUE(state$run$stopped),
+            identical(state$view$status, "error"), is.null(state$job))
+})
+
+# The conversation is saved in the project and restored on the next open.
+saved <- geoverbal:::geo_conversation_load(repair_root)
+stopifnot(length(saved$messages) >= 2L,
+          identical(saved$messages[[1L]]$role, "user"))
+shiny::testServer(geoverbal:::geo_chat_server(stop_agent), {
+  stopifnot(length(state$messages) == length(saved$messages))
+  session$setInputs(new_chat = 1)
+  stopifnot(length(state$messages) == 0L)
+})
+stopifnot(length(geoverbal:::geo_conversation_load(repair_root)$messages) == 0L)
+
+geo_stop_workers()
 cat("GUI smoke assertions passed\n")

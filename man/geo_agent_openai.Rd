@@ -10,4 +10,4 @@
   \item{inspect}{If \code{TRUE}, the model may request a few rows or summary statistics from cataloged sources, and those samples are sent to OpenAI. Default \code{FALSE}.}
 }
 \value{A \code{geo_agent} object.}
-\description{Uses \code{ellmer} and the \code{OPENAI_API_KEY} environment variable to plan analyses. The request and catalog metadata are sent to the model.}
+\description{A shortcut for \code{geo_agent_llm("openai", ...)}. Uses \code{ellmer} and the \code{OPENAI_API_KEY} environment variable to plan analyses. The request and catalog metadata are sent to the model.}

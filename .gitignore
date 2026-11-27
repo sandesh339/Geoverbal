@@ -11,3 +11,5 @@ demo/output/
 .geoverbal-backup-*/
 # Sample data stays local; only code is tracked
 sample_data/
+.geoverbal-diag/
+dev/diag/

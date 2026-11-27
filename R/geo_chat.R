@@ -3,13 +3,13 @@
 #' This text interface can also be launched from RStudio's Addins menu.
 #' It prints the selected data and generated code before requesting approval.
 #'
-#' @param agent A `geo_agent`. Defaults to an OpenAI agent.
+#' @param agent A `geo_agent`. Defaults to `geo_agent_llm()`.
 #' @return Invisibly returns the last plan or run.
 #' @export
 geo_chat <- function(agent = NULL) {
   if (!interactive()) stop("`geo_chat()` requires an interactive R session.",
                            call. = FALSE)
-  if (is.null(agent)) agent <- geo_agent_openai()
+  if (is.null(agent)) agent <- geo_agent_llm()
   cat("Geoverbal chat. Type 'exit' to leave.\n")
   last <- NULL
   turns <- character()

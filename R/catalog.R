@@ -9,10 +9,12 @@
 #' @param envir R environment whose data objects should be listed.
 #' @param max_files Maximum number of candidate files to catalog.
 #' @param max_depth Maximum folder depth below `root`.
+#' @param extra Optional data frame of additional catalog rows, such as the
+#'   result of a previous run. Mostly for internal use.
 #' @return A `geo_catalog` object with `entries` and `root`.
 #' @export
 geo_catalog <- function(root = NULL, envir = .GlobalEnv,
-                        max_files = 200L, max_depth = 4L) {
+                        max_files = 200L, max_depth = 4L, extra = NULL) {
   if (is.null(root)) root <- geo_project_root()
   if (!is.character(root) || length(root) != 1L || !dir.exists(root)) {
     stop("`root` must be an existing directory.", call. = FALSE)
@@ -52,6 +54,11 @@ geo_catalog <- function(root = NULL, envir = .GlobalEnv,
     stringsAsFactors = FALSE
   )
   entries <- if (length(rows)) do.call(rbind, rows) else empty
+  if (is.data.frame(extra) && nrow(extra)) {
+    entries <- rbind(extra[, names(empty), drop = FALSE], entries)
+  }
+  # Data files and spatial or tabular objects first, loose objects last.
+  entries <- entries[order(entries$kind == "object"), , drop = FALSE]
   rownames(entries) <- NULL
   structure(list(root = root, entries = entries, envir = envir), class = "geo_catalog")
 }
@@ -75,6 +82,12 @@ geo_object_kind <- function(x) {
   if (is.null(x) || is.function(x) || is.environment(x) ||
       inherits(x, c("geo_agent", "geo_plan", "geo_run", "geo_catalog",
                     "geo_result", "R6"))) {
+    return(NA_character_)
+  }
+  # Single values and short vectors are settings and counters, not data.
+  if (is.atomic(x) && is.null(dim(x)) && length(x) < 10L) return(NA_character_)
+  if (is.list(x) && !is.object(x) && !length(x)) return(NA_character_)
+  if (is.language(x) || inherits(x, c("formula", "connection", "json"))) {
     return(NA_character_)
   }
   "object"
@@ -185,13 +198,19 @@ geo_file_row <- function(path, root) {
       details <- paste(details, terra::nlyr(x), "layers")
     } else if (kind == "vector") {
       layers <- sf::st_layers(path)
-      columns <- paste(layers$name, collapse = ", ")
       details <- paste(details, length(layers$name), "layer(s)")
+      if (length(layers$name) > 1L) {
+        details <- paste0(details, " [", paste(layers$name, collapse = ", "), "]")
+      }
       if (length(layers$crs) && !is.na(layers$crs[[1L]])) {
         crs <- if (!is.na(layers$crs[[1L]]$epsg))
           paste0("EPSG:", layers$crs[[1L]]$epsg) else layers$crs[[1L]]$input
       }
+      # A proxy reads the header only: field names, count, and extent.
       proxy <- terra::vect(path, proxy = TRUE)
+      columns <- paste(names(proxy), collapse = ", ")
+      details <- paste0(details, "; ", nrow(proxy), " features; ",
+                        terra::geomtype(proxy))
       extent <- geo_extent(as.vector(terra::ext(proxy)))
     } else if (ext %in% c("csv", "tsv")) {
       sep <- if (ext == "tsv") "\t" else ","
@@ -329,4 +348,25 @@ geo_describe_value <- function(x, rows = 5L) {
   c(paste0("Object of class ", paste(class(x), collapse = "/")),
     utils::capture.output(utils::str(x, max.level = 2, list.len = 15,
                                      vec.len = 5)))
+}
+
+# A catalog row for the result of the previous run, so a follow-up request
+# can build on it. `previous` is a geo_run, or a list with the same
+# result_path, result_type, result_class, and table fields.
+geo_previous_row <- function(previous, label = NULL) {
+  path <- previous$result_path
+  if (!is.character(path) || length(path) != 1L || is.na(path) ||
+      !nzchar(path) || !file.exists(path)) return(NULL)
+  classes <- as.character(unlist(previous$result_class, use.names = FALSE))
+  kind <- if (identical(previous$result_type, "raster")) "raster" else
+    if (identical(previous$result_type, "vector") || "sf" %in% classes) "vector" else
+      if ("data.frame" %in% classes) "table" else "object"
+  columns <- if (is.list(previous$table) && !is.null(previous$table$head))
+    paste(names(previous$table$head), collapse = ", ") else ""
+  details <- paste0("result of the previous run",
+                    if (length(classes)) paste0(" (", paste(classes, collapse = "/"), ")") else "",
+                    if (is.character(label) && length(label) == 1L && nzchar(label))
+                      paste0("; request: ", substr(label, 1L, 120L)) else "")
+  geo_row("result:last", "file", "previous result", kind, details, columns,
+          path = normalizePath(path, winslash = "/", mustWork = TRUE))
 }

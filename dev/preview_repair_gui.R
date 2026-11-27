@@ -3,13 +3,13 @@ library(geoverbal)
 
 repair_agent <- new_geo_agent(function(request) {
   code <- if (grepl("PRIOR RUN DIAGNOSTICS", request, fixed = TRUE)) {
-    "result <- geo_data[['file:sample_data/ndvi.tif']]"
+    "result <- geo_data[['file:sample_data/lc1m_broad.tif']]"
   } else {
     "result <- is.finite(data.frame(value = 1))"
   }
   jsonlite::toJSON(list(
-    status = "ready", source_ids = "file:sample_data/ndvi.tif",
-    summary = "Display the supplied NDVI raster",
+    status = "ready", source_ids = "file:sample_data/lc1m_broad.tif",
+    summary = "Display the land cover raster",
     assumptions = character(), code = code
   ), auto_unbox = TRUE)
 }, root = getwd(), envir = new.env(parent = emptyenv()))

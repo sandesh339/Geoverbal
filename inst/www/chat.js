@@ -1,45 +1,46 @@
 (function () {
   'use strict';
 
-  var shownMessages = new Set();
-  var shownProposals = new Set();
-  var completedAssistantId = null;
+  // The server does its work in background R processes and tells this page
+  // when it is busy ("gv_busy") and when it is done ("gv_idle"). Nothing here
+  // waits on an animation, so the page cannot lock itself.
   var pending = false;
   var requestId = 0;
+  var seen = new Set();
+  var firstRender = true;
+  var stick = true;
 
-  function reducedMotion() {
-    return window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
+  function byId(id) { return document.getElementById(id); }
+  function appEl() { return document.querySelector('.gv-app'); }
+  function paneEl() { return document.querySelector('.gv-main'); }
 
-  function scrollConversation(force) {
-    var pane = document.querySelector('.gv-main');
+  function scrollToEnd(force) {
+    var pane = paneEl();
     if (!pane) return;
-    var distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
-    if (force || distance < 80) pane.scrollTop = pane.scrollHeight;
+    if (force) stick = true;
+    if (stick) pane.scrollTop = pane.scrollHeight;
   }
 
   function setSidebar(open) {
-    var app = document.querySelector('.gv-app');
-    var sidebar = document.getElementById('project_sidebar');
-    var toggle = document.getElementById('toggle_data');
+    var app = appEl();
+    var sidebar = byId('project_sidebar');
+    var toggle = byId('toggle_data');
     if (!app || !sidebar || !toggle) return;
     app.classList.toggle('gv-sidebar-open', open);
     toggle.setAttribute('aria-expanded', String(open));
     sidebar.setAttribute('aria-hidden', String(!open));
     if (open) {
       sidebar.removeAttribute('inert');
-      document.getElementById('close_data').focus();
+      byId('close_data').focus();
     } else {
       sidebar.setAttribute('inert', '');
     }
   }
 
-  // R is busy while it plans or runs, so the page cannot update during that
-  // time. This indicator is drawn by the browser before the request starts,
-  // and sits last in the conversation, so it never looks frozen.
-  function workingIndicator() {
-    var el = document.getElementById('gv_working');
+  // Drawn by the browser the moment a request starts, and kept last in the
+  // conversation, so there is always visible feedback and a way to stop.
+  function indicator() {
+    var el = byId('gv_working');
     if (!el) {
       var host = document.querySelector('.gv-conversation');
       if (!host) return null;
@@ -47,146 +48,50 @@
       el.id = 'gv_working';
       el.className = 'gv-working';
       el.setAttribute('role', 'status');
-      el.innerHTML = '<span class="gv-working-dots"><i></i><i></i><i></i></span>' +
-        '<span class="gv-working-text"></span>';
+      el.innerHTML =
+        '<span class="gv-working-dots"><i></i><i></i><i></i></span>' +
+        '<span class="gv-working-text"></span>' +
+        '<button type="button" id="gv_stop" class="gv-stop">Stop</button>';
       host.appendChild(el);
     }
     return el;
   }
 
-  function setPending(value, label) {
-    pending = value;
-    var button = document.getElementById('plan');
-    if (button) button.disabled = value;
-    var el = workingIndicator();
+  function setBusy(on, label, stoppable) {
+    pending = on;
+    var send = byId('plan');
+    if (send) send.disabled = on;
+    var el = indicator();
     if (!el) return;
-    if (value) {
+    if (on) {
       el.querySelector('.gv-working-text').textContent = label || 'Thinking\u2026';
+      el.querySelector('.gv-stop').style.display =
+        stoppable === false ? 'none' : '';
       el.classList.add('gv-working-on');
-      scrollConversation(true);
+      scrollToEnd(true);
     } else {
       el.classList.remove('gv-working-on');
     }
   }
 
-  function animateText(node, fullText, maxTicks, delay, done) {
-    var characters = Array.from(fullText);
-    if (reducedMotion() || !characters.length) {
-      node.textContent = fullText;
-      done();
-      return;
-    }
-    var step = Math.max(1, Math.ceil(characters.length / maxTicks));
-    var position = 0;
-    node.setAttribute('aria-label', fullText);
-    node.setAttribute('aria-live', 'off');
-    node.textContent = '';
-    node.classList.add('gv-typing');
-    function reveal() {
-      if (!node.isConnected) {
-        // The server re-rendered this node mid-animation. Finish the chain
-        // anyway so the page never waits on a node that no longer exists.
-        done();
-        return;
-      }
-      position = Math.min(position + step, characters.length);
-      node.textContent = characters.slice(0, position).join('');
-      scrollConversation(false);
-      if (position < characters.length) {
-        window.setTimeout(reveal, delay);
-      } else {
-        node.classList.remove('gv-typing');
-        node.removeAttribute('aria-label');
-        done();
-      }
-    }
-    reveal();
-  }
-
-  function revealProposal() {
-    var panel = document.querySelector('#proposal .gv-panel');
-    if (!panel || !completedAssistantId) return false;
-    var id = panel.getAttribute('data-response-id');
-    if (id !== completedAssistantId || shownProposals.has(id)) return false;
-    shownProposals.add(id);
-    var items = Array.from(panel.querySelectorAll('.gv-proposal-typewriter'));
-    var contents = items.map(function (item) { return item.textContent; });
-    items.forEach(function (item, index) {
-      item.setAttribute('aria-label', contents[index]);
-      item.textContent = '';
-    });
-    var app = document.querySelector('.gv-app');
-    app.classList.remove('gv-awaiting-reply');
-    app.classList.add('gv-proposal-typing');
-    function next(index) {
-      if (!panel.isConnected || index === items.length) {
-        app.classList.remove('gv-proposal-typing');
-        setPending(false);
-        return;
-      }
-      animateText(items[index], contents[index], 70, 12, function () {
-        next(index + 1);
-      });
-    }
-    next(0);
-    return true;
-  }
-
-  function finishAssistant(id) {
-    completedAssistantId = id;
-    var app = document.querySelector('.gv-app');
-    if (app.classList.contains('gv-awaiting-result')) {
-      app.classList.remove('gv-awaiting-result');
-      setPending(false);
-      return;
-    }
-    if (!revealProposal()) {
-      app.classList.remove('gv-awaiting-reply');
-      setPending(false);
-    }
-  }
-
-  function showNewMessages() {
-    var history = document.getElementById('history');
-    if (!history) return;
-    history.querySelectorAll('.gv-typewriter').forEach(function (node) {
-      var id = node.getAttribute('data-message-id');
-      if (shownMessages.has(id)) return;
-      shownMessages.add(id);
-      var text = node.textContent;
-      scrollConversation(true);
-      animateText(node, text, 100, 18, function () {
-        finishAssistant(id);
-      });
-    });
-  }
-
   function showSubmittedMessage(text) {
-    var history = document.getElementById('history');
+    var history = byId('history');
     if (!history) return;
     var empty = history.querySelector('.gv-empty');
     if (empty) empty.remove();
     var message = document.createElement('div');
     message.className = 'gv-message gv-user gv-optimistic';
-    var avatar = document.createElement('span');
-    avatar.className = 'gv-message-avatar';
-    avatar.textContent = 'You';
     var body = document.createElement('div');
     body.className = 'gv-message-body';
-    var label = document.createElement('strong');
-    label.textContent = 'You';
     var paragraph = document.createElement('p');
     paragraph.textContent = text;
-    body.appendChild(label);
     body.appendChild(paragraph);
-    message.appendChild(avatar);
     message.appendChild(body);
     history.appendChild(message);
-    scrollConversation(true);
   }
 
   function submit() {
-    var prompt = document.getElementById('prompt');
+    var prompt = byId('prompt');
     if (!prompt || pending) return;
     var text = prompt.value.trim();
     if (!text) {
@@ -194,10 +99,8 @@
       return;
     }
     if (!window.Shiny || !Shiny.setInputValue) return;
-    completedAssistantId = null;
-    document.querySelector('.gv-app').classList.add('gv-awaiting-reply');
-    setPending(true);
     showSubmittedMessage(text);
+    setBusy(true, 'Thinking\u2026', true);
     prompt.value = '';
     prompt.dispatchEvent(new Event('input', {bubbles: true}));
     setSidebar(false);
@@ -205,39 +108,105 @@
       {text: text, request_id: ++requestId}, {priority: 'event'});
   }
 
+  function copyText(text, button) {
+    var label = button.textContent;
+    function done(ok) {
+      button.textContent = ok ? 'Copied' : 'Copy failed';
+      window.setTimeout(function () { button.textContent = label; }, 1400);
+    }
+    function fallback() {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(area);
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); },
+                                               fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function codeFor(button) {
+    var wrap = button.closest('.gv-code-wrap');
+    var pre = wrap ? wrap.querySelector('pre') : null;
+    return pre ? pre.textContent : '';
+  }
+
+  function openLightbox(src) {
+    closeLightbox();
+    var box = document.createElement('div');
+    box.className = 'gv-lightbox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Enlarged plot. Click or press Escape to close.');
+    var image = document.createElement('img');
+    image.src = src;
+    image.alt = 'Enlarged analysis plot';
+    box.appendChild(image);
+    document.body.appendChild(box);
+  }
+
+  function closeLightbox() {
+    var box = document.querySelector('.gv-lightbox');
+    if (box) box.remove();
+  }
+
   document.addEventListener('click', function (event) {
-    if (!event.target.closest) return;
-    if (event.target.closest('#toggle_data')) {
-      setSidebar(!document.querySelector('.gv-app')
-        .classList.contains('gv-sidebar-open'));
-    } else if (event.target.closest('#close_data, .gv-sidebar-backdrop')) {
+    var target = event.target;
+    if (!target.closest) return;
+    if (target.closest('.gv-lightbox')) {
+      closeLightbox();
+    } else if (target.closest('#toggle_data')) {
+      setSidebar(!appEl().classList.contains('gv-sidebar-open'));
+    } else if (target.closest('#close_data, .gv-sidebar-backdrop')) {
       setSidebar(false);
-    } else if (event.target.closest('#plan')) {
+    } else if (target.closest('#plan')) {
       event.preventDefault();
       submit();
-    } else if (event.target.closest('#choose_sources')) {
-      if (document.querySelector('#choice_sources input:checked')) {
-        completedAssistantId = null;
-        document.querySelector('.gv-app').classList.add('gv-awaiting-reply');
-        setPending(true);
+    } else if (target.closest('#gv_stop')) {
+      if (window.Shiny && Shiny.setInputValue) {
+        Shiny.setInputValue('stop', ++requestId, {priority: 'event'});
       }
-    } else if (event.target.closest('#run')) {
-      completedAssistantId = null;
-      document.querySelector('.gv-app').classList.add('gv-awaiting-result');
-      setPending(true, 'Running code\u2026');
-    } else if (event.target.closest('#revise_failed, #to_code')) {
-      completedAssistantId = null;
-      document.querySelector('.gv-app').classList.add('gv-awaiting-reply');
-      setPending(true);
+    } else if (target.closest('#choose_sources')) {
+      if (document.querySelector('#choice_sources input:checked')) {
+        setBusy(true, 'Thinking\u2026', true);
+      }
+    } else if (target.closest('#run')) {
+      setBusy(true, 'Running code\u2026', true);
+    } else if (target.closest('#revise_failed, #to_code')) {
+      setBusy(true, 'Thinking\u2026', true);
+    } else if (target.closest('.gv-copy')) {
+      var copyButton = target.closest('.gv-copy');
+      copyText(codeFor(copyButton), copyButton);
+    } else if (target.closest('.gv-open-code')) {
+      var code = codeFor(target.closest('.gv-open-code'));
+      if (code && window.Shiny && Shiny.setInputValue) {
+        Shiny.setInputValue('open_code', {code: code, nonce: ++requestId},
+                            {priority: 'event'});
+      }
+    } else if (target.closest('.gv-plot img')) {
+      openLightbox(target.closest('.gv-plot img').src);
     }
   });
 
   document.addEventListener('keydown', function (event) {
-    var app = document.querySelector('.gv-app');
-    if (event.key === 'Escape' && app &&
-        app.classList.contains('gv-sidebar-open')) {
-      setSidebar(false);
-      document.getElementById('toggle_data').focus();
+    if (event.key === 'Escape') {
+      if (document.querySelector('.gv-lightbox')) {
+        closeLightbox();
+        return;
+      }
+      var app = appEl();
+      if (app && app.classList.contains('gv-sidebar-open')) {
+        setSidebar(false);
+        byId('toggle_data').focus();
+      }
     }
     if (event.target && event.target.id === 'prompt' &&
         event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -246,45 +215,71 @@
     }
   });
 
-  // The server sends this when it finished without adding a chat message
-  // (for example, a choice that changed nothing), so Send never stays locked.
-  function registerIdleHandler() {
-    if (window.Shiny && Shiny.addCustomMessageHandler) {
-      Shiny.addCustomMessageHandler('gv_idle', function (message) {
-        function clearWaiting() {
-          var app = document.querySelector('.gv-app');
-          if (app) {
-            app.classList.remove('gv-awaiting-reply', 'gv-awaiting-result',
-                                 'gv-proposal-typing');
-          }
-        }
-        // The server is done, so Send must work regardless of animations.
-        setPending(false);
-        if (message && message.immediate) {
-          clearWaiting();
-        } else {
-          // Let the typing animation finish, then force the page unstuck.
-          window.setTimeout(clearWaiting, 4000);
-        }
+  // New messages fade in once. A conversation restored at startup does not.
+  function markNewMessages() {
+    var history = byId('history');
+    if (!history) return;
+    var nodes = history.querySelectorAll('[data-message-id]');
+    nodes.forEach(function (node) {
+      var id = node.getAttribute('data-message-id');
+      if (seen.has(id)) return;
+      seen.add(id);
+      if (!firstRender && !node.classList.contains('gv-user')) {
+        node.classList.add('gv-new');
+      }
+    });
+    if (nodes.length || history.querySelector('.gv-empty')) firstRender = false;
+  }
+
+  function registerHandlers() {
+    if (!(window.Shiny && Shiny.addCustomMessageHandler)) {
+      window.setTimeout(registerHandlers, 50);
+      return;
+    }
+    Shiny.addCustomMessageHandler('gv_busy', function (message) {
+      setBusy(true, message && message.label,
+              !(message && message.stoppable === false));
+    });
+    // Shiny requires handlers to declare exactly one argument.
+    Shiny.addCustomMessageHandler('gv_idle', function (message) {
+      setBusy(false);
+      window.setTimeout(function () { scrollToEnd(false); }, 60);
+    });
+    Shiny.addCustomMessageHandler('gv_reset', function (message) {
+      seen = new Set();
+      firstRender = false;
+      setBusy(false);
+    });
+    if (window.jQuery) {
+      window.jQuery(document).on('shiny:disconnected', function () {
+        setBusy(false);
       });
-    } else {
-      window.setTimeout(registerIdleHandler, 50);
     }
   }
 
   function start() {
-    registerIdleHandler();
-    var history = document.getElementById('history');
-    var proposal = document.getElementById('proposal');
-    if (history) {
-      new MutationObserver(showNewMessages).observe(history, {childList: true});
-      showNewMessages();
+    registerHandlers();
+    var pane = paneEl();
+    var conversation = document.querySelector('.gv-conversation');
+    if (pane) {
+      pane.addEventListener('scroll', function () {
+        var distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+        stick = distance < 140;
+      });
     }
-    if (proposal) {
-      new MutationObserver(revealProposal).observe(proposal, {childList: true});
-      revealProposal();
+    if (conversation) {
+      // Follow new content to the bottom unless the reader has scrolled up.
+      new MutationObserver(function () {
+        markNewMessages();
+        scrollToEnd(false);
+      }).observe(conversation, {childList: true, subtree: true});
+      conversation.addEventListener('load', function () {
+        scrollToEnd(false);
+      }, true);
+      markNewMessages();
     }
   }
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);
   } else {

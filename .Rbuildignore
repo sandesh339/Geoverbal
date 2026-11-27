@@ -8,3 +8,11 @@
 ^\.Rproj\.user$
 ^\.Renviron$
 ^\.geoverbal-backup-.*$
+^\.geoverbal-diag$
+^sample_data$
+^tmp$
+^output$
+^midterm_submission.*$
+^[^/]*\.png$
+^\.Rhistory$
+^\.RData$
