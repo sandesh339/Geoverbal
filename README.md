@@ -226,9 +226,6 @@ print(answer)
 plot(answer)
 ```
 
-Run `source("demo/mean_elevation.R")` from the project root to save example
-CSV, GeoJSON, and PNG outputs in `demo/output`.
-
 ## Current limits
 
 - Candidate file types are GeoTIFF/VRT/NetCDF rasters, GeoPackage/Shapefile/

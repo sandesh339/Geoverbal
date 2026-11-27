@@ -4,7 +4,7 @@
 *.Rcheck/
 *.tar.gz
 .r-lib/
-demo/output/
+demo/
 .check-staging/
 .geoverbal-runs/
 .Renviron

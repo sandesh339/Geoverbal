@@ -1,6 +1,6 @@
 ^\.r-lib$
 ^\.git$
-^demo/output$
+^demo$
 ^\.check-staging$
 ^\.geoverbal-runs$
 ^geoverbal\.Rproj$
