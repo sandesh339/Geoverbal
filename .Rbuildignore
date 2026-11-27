@@ -16,3 +16,4 @@
 ^[^/]*\.png$
 ^\.Rhistory$
 ^\.RData$
+^\.Renviron\.example$

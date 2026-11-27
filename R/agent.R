@@ -163,9 +163,9 @@ geo_agent_llm <- function(provider = getOption("geoverbal.provider", "openai"),
   }
   keys <- geo_provider_keys[[provider]]
   if (!is.null(keys) && !any(nzchar(Sys.getenv(keys)))) {
-    stop("No API key found for ", provider, ". Add ", keys[[1L]],
-         "=your_key to the project's .Renviron file, then restart R.",
-         call. = FALSE)
+    stop("No API key found for ", provider, ". Run geo_setup_key() to create ",
+         "the .Renviron file, add ", keys[[1L]], "=your_key to it, ",
+         "then restart R.", call. = FALSE)
   }
   if (!is.null(model) && (!is.character(model) || length(model) != 1L)) {
     stop("`model` must be one model name or NULL.", call. = FALSE)

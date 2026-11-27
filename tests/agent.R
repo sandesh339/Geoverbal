@@ -442,4 +442,24 @@ stopifnot(grepl("<strong>bold</strong>", md, fixed = TRUE),
           grepl("<code>a &lt;- 1</code>", md, fixed = TRUE),
           !grepl("<script", md, fixed = TRUE), !grepl("<img", md, fixed = TRUE))
 
+# The key helper writes a placeholder once and never changes an existing file.
+saved_keys <- Sys.getenv(geoverbal:::geo_secret_names, unset = NA)
+Sys.unsetenv(geoverbal:::geo_secret_names)
+key_dir <- tempfile("geo-key-")
+dir.create(key_dir)
+key_path <- suppressMessages(geo_setup_key(root = key_dir, open = FALSE))
+stopifnot(file.exists(key_path), basename(key_path) == ".Renviron",
+          "OPENAI_API_KEY=" %in% readLines(key_path))
+writeLines("OPENAI_API_KEY=abc", key_path)
+suppressMessages(geo_setup_key(root = key_dir, open = FALSE))
+stopifnot(identical(readLines(key_path), "OPENAI_API_KEY=abc"))
+Sys.setenv(OPENAI_API_KEY = "abc")
+other_dir <- tempfile("geo-key-")
+dir.create(other_dir)
+stopifnot(is.null(suppressMessages(geo_setup_key(root = other_dir, open = FALSE))),
+          !file.exists(file.path(other_dir, ".Renviron")))
+Sys.unsetenv("OPENAI_API_KEY")
+saved_keys <- saved_keys[!is.na(saved_keys)]
+if (length(saved_keys)) do.call(Sys.setenv, as.list(saved_keys))
+
 geo_stop_workers()

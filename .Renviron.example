@@ -1,0 +1,8 @@
+# API key for geoverbal.
+# Paste your key after the = sign, save this file, and restart R.
+# Keep this file private: never commit or share it.
+OPENAI_API_KEY=
+
+# Using another provider? Remove the # from its line and fill it in.
+# ANTHROPIC_API_KEY=
+# GOOGLE_API_KEY=

@@ -25,6 +25,9 @@ On Windows and macOS, `sf` and `terra` install as ready-made binaries. On
 Linux, install the GDAL, GEOS, and PROJ system libraries first. Interactive
 maps also need a widget package such as `leaflet`.
 
+Then add your API key (see the next section) and open the chat pane with
+`geoverbal::geo_chat_window()`.
+
 ### Develop locally
 
 Open `geoverbal.Rproj` in RStudio. After editing package code, reinstall with
@@ -35,10 +38,27 @@ instead (`lib = ".r-lib"`) and put it first on the search path with
 
 ## Connect a model
 
-Each person uses their own API key. Create a `.Renviron` file in your project
-folder (or your home folder) with a line like `OPENAI_API_KEY=your_key_here`,
-then restart R. Never commit or share this file; in this repository it is
-excluded from Git and package builds. The model receives your request and
+Each person uses their own API key. You do not need to create the key file by
+hand:
+
+```r
+library(geoverbal)
+geo_setup_key()
+```
+
+This writes a `.Renviron` file with an empty `OPENAI_API_KEY=` line into your
+project folder and opens it. Then:
+
+1. Paste your key right after the `=` sign, with no spaces or quotes.
+2. Save the file.
+3. Restart R (in RStudio: Session > Restart R).
+
+An existing `.Renviron` is never overwritten. If you cloned this repository,
+you can instead copy the placeholder file `.Renviron.example` to `.Renviron`
+and fill it in the same way. Never commit or share `.Renviron`; in this
+repository it is excluded from Git and package builds.
+
+The model receives your request and
 catalog metadata such as file names, field names, coordinate systems, and extents.
 The package does not send full raster cells or vector features as part of the
 catalog.
